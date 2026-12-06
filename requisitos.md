@@ -34,6 +34,12 @@ Además de los hitos anteriores, `web/` contiene un **panel de demostración**
 vivo y dashboards históricos. Es una capa de presentación con datos simulados;
 no forma parte del firmware ni del sistema de seguridad.
 
+Los requisitos técnicos obligatorios de la consigna (mínimo de sensores y
+actuadores, cliente MQTT, base de datos y plataforma en la nube) se conservan en
+`requisitos-tecnicos.md`. El estado actual cubre sensores, actuadores, lógica de
+riesgo y el panel web de demostración; la integración MQTT, la base de datos y
+la telemetría real en la nube quedan como trabajo pendiente.
+
 ---
 
 ## 2. Definiciones
