@@ -8,8 +8,8 @@ Prototipo académico en Raspberry Pi Pico W, MicroPython y Wokwi. [Simulación](
 - `diagram.json`: circuito completo.
 - `sensores.py`: `Sensores().leer()` devuelve temperatura (°C), humedad (% RH), gas y luminosidad (índices 0–100); redondeo a un decimal y `None` ante errores.
 - `lcd.py`: `LCD(i2c, addr=0x27, filas=4, columnas=20)`, `clear()`, `move_to(columna, fila)` y `putstr(texto)`. Usar texto ASCII de hasta 20 caracteres por fila.
-- `config.py`: contiene `SENSOR_MS = 2000`; Santiago consolida la configuración común.
-- `main.py`: arranque de demostración con `import test_general`; no sustituir el main integrado del equipo.
+- `config.py`: configuración común consolidada (`SENSOR_MS`, pines, umbrales de M2, LCD y actuadores).
+- `main.py`: arranque de demostración de M1 con `import test_general`; el punto de entrada integrado M1+M2 es `main.py` de la raíz del repositorio.
 
 ## Pines
 | Componente | GPIO | Configuración |

@@ -19,10 +19,11 @@
 
 ## 1. Descripción general del proyecto
 
-El proyecto consta de 4 módulos principales (`.py` en la raíz) y 2 archivos de prueba (en la carpeta `pruebas/`):
+El proyecto consta de 5 módulos principales (`.py` en la raíz), los componentes de M1 en `M1_Hardware_Sensores/` y 2 archivos de prueba (en la carpeta `pruebas/`). Los requisitos formales están en `requisitos.md`.
 
 | Módulo | Responsabilidad |
 |--------|-----------------|
+| `main.py` | Punto de entrada integrado: sensores de M1 → evaluación de riesgo → actuadores → pantalla → botón. En PC simula los sensores si no hay `machine`. |
 | `seguridad.py` | Evalúa lecturas de sensores y determina el nivel de riesgo; expone comandos de ventilación, auto, emergencia y reset. |
 | `emergencia.py` | Gestiona el botón físico de emergencia con antirrebote, detecta flanco descendente y soporta desactivación segura. |
 | `display.py` | Formatea lecturas y estado para una pantalla LCD I2C (4 filas × 20 columnas) y actualiza solo lo que cambió. |
@@ -38,6 +39,11 @@ from emergencia import boton
 from display import pantalla
 from actuadores import actuadores
 ```
+
+`main.py` es el arranque integrado: agrega `M1_Hardware_Sensores/` al `sys.path`,
+carga la configuración común (`M1_Hardware_Sensores/config.py`) y ejecuta con
+`asyncio` las tareas de sensores, botón y comandos por consola. En PC, si no se
+puede importar `machine`, usa un generador de lecturas simuladas.
 
 ---
 
