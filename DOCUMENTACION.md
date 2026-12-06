@@ -14,6 +14,7 @@
 4. [display.py](#4-displaypy) — Pantalla LCD y formateo de filas
 5. [actuadores.py](#5-actuadorespy) — LED RGB, buzzer y relé
 6. [Pruebas](#6-pruebas) — Resumen de los archivos de prueba
+7. [Panel web](#7-panel-web-web) — Dashboard estático de demostración
 
 ---
 
@@ -44,6 +45,10 @@ from actuadores import actuadores
 carga la configuración común (`M1_Hardware_Sensores/config.py`) y ejecuta con
 `asyncio` las tareas de sensores, botón y comandos por consola. En PC, si no se
 puede importar `machine`, usa un generador de lecturas simuladas.
+
+La carpeta `web/` contiene además un panel estático de demostración (HTML, CSS y
+JS sin dependencias) que presenta telemetría simulada en vivo y dashboards
+históricos. No forma parte del firmware ni requiere que la placa tenga red.
 
 ---
 
@@ -372,6 +377,36 @@ El proyecto incluye dos archivos de prueba en la carpeta `pruebas/`. A continuac
 | `TestEmergencia` | `emergencia.py` | ISR solo setea flag, botón pulsado al arranque, pulsación válida, antirrebote, ignora repetición inmediata, requiere soltar para reactivar, `presionado()`, `desactivar()`, disparo al arranque configurable. |
 
 **Ejecución:** `python pruebas/test_m2_pc.py` (desde la raíz del proyecto). Los tests crean instancias con pines y drivers falsos, por lo que no requieren hardware físico.
+
+---
+
+## 7. Panel web (`web/`)
+
+Capa de presentación separada del firmware, pensada para demostrar el sistema y
+publicarse en Vercel. Es un sitio **estático** (sin build ni dependencias): se
+sirve `web/index.html` y los módulos ES de `web/js/`.
+
+| Archivo | Responsabilidad |
+|---------|-----------------|
+| `web/index.html` | Estructura del panel: vista **Panel**, **Histórico** y **Logs**. |
+| `web/styles.css` | Tema oscuro industrial, responsive, con estados por nivel de riesgo. |
+| `web/js/data.js` | Umbrales, `evaluarRiesgo()` (espejo de `seguridad.py`), simulador y fuente HTTP opcional. |
+| `web/js/charts.js` | Gráficas de línea sobre `<canvas>` con umbrales, sin librerías externas. |
+| `web/js/app.js` | Navegación, KPIs, controles, tablas, filtros, CSV y persistencia en `localStorage`. |
+
+- **Datos por defecto:** simulados cada 2 s; histórico inicial de ~12 h (360
+  registros cada 2 min), persistido en `localStorage` (máximo 1500 registros).
+- **Riesgo:** replica los umbrales de `seguridad.py` (gas 40/70, temperatura
+  35/45, humedad 85, luz 25) y trata un sensor `null` como CRÍTICO (fail-safe).
+- **Backend real:** `crearFuenteDatos({ modo: 'http', url })` hace polling a un
+  endpoint que devuelva `{temperatura, humedad, gas, luminosidad}`; se activa con
+  `?source=http&url=<endpoint>`.
+- **Ejecución local:** `python -m http.server 5173` desde `web/` (los módulos ES
+  no funcionan abriendo el archivo con `file://`).
+- **Vercel:** Root Directory = `web`, Framework Preset = `Other`, sin build.
+
+> El panel usa datos simulados y es solo para presentación; no debe usarse como
+> sistema real de seguridad minera.
 
 ---
 

@@ -3,8 +3,8 @@
 **Proyecto:** IOT-Semestral — Sistema de seguridad y monitoreo ambiental para entornos mineros.
 **Plataforma:** Raspberry Pi Pico W + MicroPython + Wokwi (prototipo académico).
 **Materia:** Desarrollo de Software VIII.
-**Versión de este documento:** 1.0
-**Estado global:** M1 entregado · M2 implementado y probado en PC · M3 y M4 pendientes.
+**Versión de este documento:** 1.1
+**Estado global:** M1 entregado · M2 implementado y probado en PC · M3 y M4 pendientes · panel web de demostración implementado.
 
 > Este documento formaliza el alcance que ya describen `DOCUMENTACION.md` y
 > `M1_Hardware_Sensores/Documentacion.md`. Sustituye al archivo vacío
@@ -28,6 +28,11 @@ El proyecto se entrega por hitos:
 | M2 | Lógica de riesgo, botón de emergencia, display, actuadores e integración | Implementado |
 | M3 | Persistencia en MicroSD (montaje, lectura/escritura) | Pendiente |
 | M4 | Coordinación asíncrona definitiva y cierre de integración | Pendiente |
+
+Además de los hitos anteriores, `web/` contiene un **panel de demostración**
+(HTML + CSS + JS estático, desplegable en Vercel) que presenta telemetría en
+vivo y dashboards históricos. Es una capa de presentación con datos simulados;
+no forma parte del firmware ni del sistema de seguridad.
 
 ---
 
@@ -129,6 +134,18 @@ El proyecto se entrega por hitos:
 | RF-M4-02 | Mantener un periodo de muestreo estable (≈ `SENSOR_MS`). | Should | No hay esperas bloqueantes largas en el ciclo. | Parcial |
 | RF-M4-03 | Definir reconexión/estado offline (GP17) de forma definitiva. | Should | El estado offline se refleja en el sistema. | Pendiente |
 
+### 3.9 Panel web de demostración (complementario)
+
+| ID | Requisito | Prioridad | Criterio de aceptación | Estado |
+|----|-----------|-----------|------------------------|--------|
+| RF-WEB-01 | Presentar en tiempo real las lecturas de temperatura, humedad, gas y luminosidad. | Must | Panel en vivo actualizado cada 2 s con datos simulados. | Implementado |
+| RF-WEB-02 | Calcular y mostrar el nivel de riesgo con los mismos umbrales de `seguridad.py`. | Must | NORMAL / PRECAUCIÓN / CRÍTICO y fail-safe ante `null`. | Implementado |
+| RF-WEB-03 | Ofrecer dashboards históricos con gráficas y estadísticas por variable. | Must | Gráficas de línea, mín/máx/promedio y conteo por nivel. | Implementado |
+| RF-WEB-04 | Permitir consultar, filtrar y exportar el histórico de lecturas. | Should | Tabla paginada, filtro por riesgo y exportación CSV. | Implementado |
+| RF-WEB-05 | Simular los comandos de M2 y la emergencia desde la interfaz. | Should | Ventilación, modo AUTO y reset con las mismas reglas del firmware. | Implementado |
+| RF-WEB-06 | Mantener la fuente de datos desacoplada para conectar un backend real. | Should | `crearFuenteDatos({ modo: 'http', url })` con contrato JSON documentado. | Implementado |
+| RF-WEB-07 | Publicarse como sitio estático en Vercel. | Should | Root Directory = `web`, sin build ni dependencias. | Implementado |
+
 ---
 
 ## 4. Requisitos no funcionales
@@ -159,13 +176,15 @@ El proyecto se entrega por hitos:
 | RF-M2-27…30 | `main.py` | Prueba de integración / ejecución manual |
 | RF-M3-* | — | Pendiente |
 | RF-M4-* | `main.py` (parcial) | Pendiente |
+| RF-WEB-01…07 | `web/` (`data.js`, `charts.js`, `app.js`) | Verificación de DOM en navegador + pruebas de `data.js` |
 
 ---
 
 ## 6. Fuera de alcance
 
 - Calibración real del MQ-2 (ppm) y del LDR (lux).
-- Conectividad de red, nube o telemetría remota.
+- Conectividad de red, nube o telemetría remota **en el firmware** (el panel web
+  es una capa de presentación separada y no altera la operación offline).
 - Contactos del relé bajo carga real (no hay carga conectada).
 - Uso como sistema de seguridad minera certificado.
 
