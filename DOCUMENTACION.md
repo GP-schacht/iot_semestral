@@ -14,7 +14,7 @@
 4. [display.py](#4-displaypy) — Pantalla LCD y formateo de filas
 5. [actuadores.py](#5-actuadorespy) — LED RGB, buzzer y relé
 6. [Pruebas](#6-pruebas) — Resumen de los archivos de prueba
-7. [Panel web](#7-panel-web-web) — Dashboard estático de demostración
+7. [Panel web](#7-panel-web-web) — Dashboard demo y modo API REST/MQTT
 
 ---
 
@@ -46,9 +46,10 @@ carga la configuración común (`M1_Hardware_Sensores/config.py`) y ejecuta con
 `asyncio` las tareas de sensores, botón y comandos por consola. En PC, si no se
 puede importar `machine`, usa un generador de lecturas simuladas.
 
-La carpeta `web/` contiene además un panel estático de demostración (HTML, CSS y
-JS sin dependencias) que presenta telemetría simulada en vivo y dashboards
-históricos. No forma parte del firmware ni requiere que la placa tenga red.
+La carpeta `web/` contiene además un panel estático (HTML, CSS y JS sin
+dependencias) con dos modos: **demo** con telemetría simulada y **API REST/SQLite**
+con control MQTT. No forma parte del firmware; la placa sigue operando offline y
+la API, SQLite y el bridge MQTT son un servicio aparte.
 
 ---
 
@@ -386,27 +387,138 @@ Capa de presentación separada del firmware, pensada para demostrar el sistema y
 publicarse en Vercel. Es un sitio **estático** (sin build ni dependencias): se
 sirve `web/index.html` y los módulos ES de `web/js/`.
 
+Tiene dos modos de operación:
+
+- **Demo local:** datos simulados y persistencia en `localStorage`.
+- **API REST / SQLite:** lecturas, eventos e historial reales desde un backend;
+  control remoto por MQTT con confirmación del dispositivo.
+
 | Archivo | Responsabilidad |
 |---------|-----------------|
 | `web/index.html` | Estructura del panel: vista **Panel**, **Histórico** y **Logs**. |
 | `web/styles.css` | Tema oscuro industrial, responsive, con estados por nivel de riesgo. |
-| `web/js/data.js` | Umbrales, `evaluarRiesgo()` (espejo de `seguridad.py`), simulador y fuente HTTP opcional. |
+| `web/js/data.js` | Umbrales, `evaluarRiesgo()` (espejo de `seguridad.py`), simulador y fuente HTTP simple. |
 | `web/js/charts.js` | Gráficas de línea sobre `<canvas>` con umbrales, sin librerías externas. |
-| `web/js/app.js` | Navegación, KPIs, controles, tablas, filtros, CSV y persistencia en `localStorage`. |
+| `web/js/app.js` | Navegación, KPIs, tablas, filtros, CSV, modo demo y cliente de la API REST / comandos MQTT. |
 
-- **Datos por defecto:** simulados cada 2 s; histórico inicial de ~12 h (360
-  registros cada 2 min), persistido en `localStorage` (máximo 1500 registros).
-- **Riesgo:** replica los umbrales de `seguridad.py` (gas 40/70, temperatura
-  35/45, humedad 85, luz 25) y trata un sensor `null` como CRÍTICO (fail-safe).
-- **Backend real:** `crearFuenteDatos({ modo: 'http', url })` hace polling a un
-  endpoint que devuelva `{temperatura, humedad, gas, luminosidad}`; se activa con
-  `?source=http&url=<endpoint>`.
-- **Ejecución local:** `python -m http.server 5173` desde `web/` (los módulos ES
-  no funcionan abriendo el archivo con `file://`).
-- **Vercel:** Root Directory = `web`, Framework Preset = `Other`, sin build.
+### 7.1 Modo demo (por defecto)
 
-> El panel usa datos simulados y es solo para presentación; no debe usarse como
-> sistema real de seguridad minera.
+- Datos simulados cada 2 s; histórico inicial de ~12 h (360 registros cada
+  2 min), persistido en `localStorage` (máximo 1500 registros).
+- **Regenerar demo** recrea el histórico; **Borrar historial** lo elimina.
+- Los comandos y la emergencia se simulan localmente con las reglas de
+  `seguridad.py`.
+- La lógica de riesgo replica los umbrales del firmware (gas 40/70, temperatura
+  35/45, humedad 85, luz 25); un sensor `null` se trata como CRÍTICO.
+
+### 7.2 Modo API REST / MQTT
+
+Se activa con `?source=http` y, opcionalmente, `&api=<base>`:
+
+```text
+http://localhost:5173/?source=http&api=http://127.0.0.1:8000
+```
+
+- `api` por defecto es `http://127.0.0.1:8000`; se eliminan las barras finales.
+- El historial **no** usa `localStorage`: se lee de SQLite con
+  `/telemetry/history?limite=1000`. Las gráficas usan los últimos 240 registros.
+- El panel consulta la API cada 2 s. Si falla, conserva el último dato y muestra
+  **“API sin conexión”**.
+- Las pestañas, KPIs, gráficas, logs y CSV siguen funcionando con los datos de la
+  API. El CSV agrega la columna **Origen fecha** (`captura` / `recepcion`).
+
+#### Endpoints consumidos
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET | `/health` | Estado de API, MQTT, sesión, NTP y modo demo. |
+| GET | `/telemetry/history?limite=1000` | Historial de lecturas. |
+| GET | `/telemetry/latest` | Última lectura; `404` permitido si no hay datos. |
+| GET | `/events?limite=5` | Últimos eventos. |
+| POST | `/commands` | Envía `{ "comando": "..." }`; responde `202` con `command_id`. |
+| GET | `/commands?limite=100` | Resultado/confirmación de comandos. |
+
+Comandos aceptados: `VENTILACION_ON`, `VENTILACION_OFF`, `AUTO`,
+`RESET_EMERGENCIA`.
+
+#### Control y seguridad
+
+- El navegador **nunca** cambia los actuadores directamente. Solo envía la
+  solicitud; el backend publica por MQTT y el dispositivo decide si ejecuta con
+  las reglas de `seguridad.py`.
+- El control se habilita solo si la página y la API son locales
+  (`localhost`, `127.0.0.1`, `[::1]`), la API no es demo, `mqtt_habilitado` es
+  `true`, el dispositivo está activo, el NTP es válido y hay sesión activa.
+- En un dominio público (Vercel) el panel queda en **solo lectura**; la
+  emergencia se activa físicamente desde Wokwi.
+- **Regenerar demo**, **Borrar historial** y **Simular emergencia** quedan
+  deshabilitados en este modo.
+- Un comando se envía una sola vez: se consulta `GET /commands?limite=100` cada
+  1,5 s hasta 45 s. Si no hay confirmación, se informa **“SIN CONFIRMACIÓN”** y
+  no se reenvía automáticamente.
+
+#### Contrato de datos
+
+`GET /health` devuelve, entre otros campos:
+
+```json
+{
+  "demo": false,
+  "solo_lectura": false,
+  "mqtt_habilitado": true,
+  "diagnostico": {
+    "sesion": "2026-12-06T20:00:00Z",
+    "dispositivo_activo": true,
+    "ntp_valido": true
+  }
+}
+```
+
+Cada lectura de `/telemetry/history` y `/telemetry/latest` usa:
+
+```json
+{
+  "hora_valida": 1,
+  "ts": "2026-12-06T20:00:00Z",
+  "ts_recibido": "2026-12-06T20:00:01Z",
+  "temperatura": 28.5,
+  "humedad": 65.0,
+  "gas": 22.1,
+  "luminosidad": 44.0,
+  "nivel_riesgo": 0,
+  "ventilacion": 0,
+  "alarma": 0,
+  "emergencia": 0,
+  "modo": "AUTO"
+}
+```
+
+- `hora_valida: 1` usa `ts`; `0` usa `ts_recibido` y la UI agrega
+  **“(recepción)”**.
+- `nivel_riesgo` debe ser `0`, `1` o `2`; el nombre se deriva de ese valor.
+- Se considera dato atrasado si pasaron más de 20 s desde `ts_recibido` o más de
+  25 s desde `ts` cuando la hora de captura es válida.
+
+#### Fuente HTTP simple (legacy)
+
+`js/data.js` conserva `crearFuenteDatos({ modo: 'http', url })` y
+`HttpPollingSource` para una API mínima con
+`{temperatura, humedad, gas, luminosidad}`. En esta versión `source=http` activa
+el modo API REST descrito arriba; el parámetro `url=` ya no lo usa la interfaz.
+
+### 7.3 Ejecución y despliegue
+
+- **Local:** `python -m http.server 5173` desde `web/` (los módulos ES no
+  funcionan abriendo el archivo con `file://`).
+- **API:** debe correr en `http://127.0.0.1:8000` o en la URL indicada con
+  `&api=`, con CORS habilitado. La API, SQLite y el bridge MQTT son un servicio
+  aparte de este repositorio.
+- **Vercel:** Root Directory = `web`, Framework Preset = `Other`, sin build. Para
+  datos reales se necesita una API pública con HTTPS; el control seguirá
+  deshabilitado por ser una vista pública.
+
+> El panel es una capa de presentación y demo. No debe usarse como sistema real
+> de seguridad minera.
 
 ---
 

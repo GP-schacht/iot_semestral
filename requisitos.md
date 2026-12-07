@@ -3,8 +3,8 @@
 **Proyecto:** IOT-Semestral — Sistema de seguridad y monitoreo ambiental para entornos mineros.
 **Plataforma:** Raspberry Pi Pico W + MicroPython + Wokwi (prototipo académico).
 **Materia:** Desarrollo de Software VIII.
-**Versión de este documento:** 1.1
-**Estado global:** M1 entregado · M2 implementado y probado en PC · M3 y M4 pendientes · panel web de demostración implementado.
+**Versión de este documento:** 1.2
+**Estado global:** M1 entregado · M2 implementado y probado en PC · M3 pendiente · M4 con integración API/MQTT en la rama `M4-Integracion-Final` · panel web con modo demo y modo API.
 
 > Este documento formaliza el alcance que ya describen `DOCUMENTACION.md` y
 > `M1_Hardware_Sensores/Documentacion.md`. Sustituye al archivo vacío
@@ -27,18 +27,20 @@ El proyecto se entrega por hitos:
 | M1 | Hardware, pines, sensores, LCD y pruebas de componentes | Entregado |
 | M2 | Lógica de riesgo, botón de emergencia, display, actuadores e integración | Implementado |
 | M3 | Persistencia en MicroSD (montaje, lectura/escritura) | Pendiente |
-| M4 | Coordinación asíncrona definitiva y cierre de integración | Pendiente |
+| M4 | Coordinación asíncrona e integración con API REST/MQTT | Parcial (`M4-Integracion-Final`) |
 
 Además de los hitos anteriores, `web/` contiene un **panel de demostración**
-(HTML + CSS + JS estático, desplegable en Vercel) que presenta telemetría en
-vivo y dashboards históricos. Es una capa de presentación con datos simulados;
-no forma parte del firmware ni del sistema de seguridad.
+(HTML + CSS + JS estático, desplegable en Vercel) con dos modos: demo local con
+datos simulados y **API REST/SQLite** con control MQTT. Es una capa de
+presentación separada del firmware.
 
 Los requisitos técnicos obligatorios de la consigna (mínimo de sensores y
 actuadores, cliente MQTT, base de datos y plataforma en la nube) se conservan en
-`requisitos-tecnicos.md`. El estado actual cubre sensores, actuadores, lógica de
-riesgo y el panel web de demostración; la integración MQTT, la base de datos y
-la telemetría real en la nube quedan como trabajo pendiente.
+`requisitos-tecnicos.md`. La rama `M4-Integracion-Final` implementa la integración
+del panel con la API REST, el historial SQLite y los comandos MQTT con
+confirmación. El backend/API, SQLite y el bridge MQTT son un servicio aparte; la
+persistencia M3 en MicroSD y la coordinación asíncrona M4 en el firmware siguen
+pendientes.
 
 ---
 
@@ -132,24 +134,31 @@ la telemetría real en la nube quedan como trabajo pendiente.
 | RF-M3-02 | Persistir lecturas/eventos en un archivo. | Must | Lectura posterior recupera los registros. | Pendiente |
 | RF-M3-03 | Tolerar ausencia o fallo de la SD sin detener el sistema. | Should | Sin SD, el sistema sigue monitoreando. | Pendiente |
 
-### 3.8 M4 — Coordinación asíncrona (pendiente)
+### 3.8 M4 — Coordinación e integración (parcial)
 
 | ID | Requisito | Prioridad | Criterio de aceptación | Estado |
 |----|-----------|-----------|------------------------|--------|
 | RF-M4-01 | Coordinar sensores, botón, comandos y persistencia con asyncio. | Must | Tareas conviven sin bloquearse. | Pendiente |
 | RF-M4-02 | Mantener un periodo de muestreo estable (≈ `SENSOR_MS`). | Should | No hay esperas bloqueantes largas en el ciclo. | Parcial |
 | RF-M4-03 | Definir reconexión/estado offline (GP17) de forma definitiva. | Should | El estado offline se refleja en el sistema. | Pendiente |
+| RF-M4-04 | Integrar el panel con una API REST para salud, telemetría, eventos y comandos. | Must | `?source=http&api=<base>` muestra datos de la API en Panel/Histórico/Logs. | Implementado (rama) |
+| RF-M4-05 | Leer el histórico desde SQLite en modo API, sin `localStorage`. | Must | El historial y las gráficas usan `/telemetry/history?limite=1000`. | Implementado (rama) |
+| RF-M4-06 | Enviar comandos por MQTT y esperar la confirmación del dispositivo. | Must | `POST /commands` → `202` con `command_id`; se consulta hasta `ejecutado`/`rechazado`. | Implementado (rama) |
+| RF-M4-07 | No reenviar comandos ni accionar actuadores directamente desde JavaScript. | Must | Un solo POST; timeout de 45 s con aviso; el dispositivo decide. | Implementado (rama) |
+| RF-M4-08 | Restringir el control a la estación local y ofrecer vista pública de solo lectura. | Must | Control solo con página/API locales y flags de salud; en Vercel es solo lectura. | Implementado (rama) |
+| RF-M4-09 | Distinguir hora de captura vs recepción y señalar datos atrasados. | Should | Etiqueta “(recepción)” y aviso de atraso (20 s recepción / 25 s captura). | Implementado (rama) |
+| RF-M4-10 | Exportar CSV con el origen de la fecha en modo API. | Should | Columna “Origen fecha” con `captura` o `recepcion`. | Implementado (rama) |
 
-### 3.9 Panel web de demostración (complementario)
+### 3.9 Panel web (demo y API REST)
 
 | ID | Requisito | Prioridad | Criterio de aceptación | Estado |
 |----|-----------|-----------|------------------------|--------|
-| RF-WEB-01 | Presentar en tiempo real las lecturas de temperatura, humedad, gas y luminosidad. | Must | Panel en vivo actualizado cada 2 s con datos simulados. | Implementado |
+| RF-WEB-01 | Presentar en tiempo real las lecturas de temperatura, humedad, gas y luminosidad. | Must | Panel en vivo actualizado cada 2 s con datos simulados o de la API. | Implementado |
 | RF-WEB-02 | Calcular y mostrar el nivel de riesgo con los mismos umbrales de `seguridad.py`. | Must | NORMAL / PRECAUCIÓN / CRÍTICO y fail-safe ante `null`. | Implementado |
 | RF-WEB-03 | Ofrecer dashboards históricos con gráficas y estadísticas por variable. | Must | Gráficas de línea, mín/máx/promedio y conteo por nivel. | Implementado |
 | RF-WEB-04 | Permitir consultar, filtrar y exportar el histórico de lecturas. | Should | Tabla paginada, filtro por riesgo y exportación CSV. | Implementado |
-| RF-WEB-05 | Simular los comandos de M2 y la emergencia desde la interfaz. | Should | Ventilación, modo AUTO y reset con las mismas reglas del firmware. | Implementado |
-| RF-WEB-06 | Mantener la fuente de datos desacoplada para conectar un backend real. | Should | `crearFuenteDatos({ modo: 'http', url })` con contrato JSON documentado. | Implementado |
+| RF-WEB-05 | Simular los comandos de M2 y la emergencia desde la interfaz en modo demo. | Should | Ventilación, modo AUTO y reset con las mismas reglas del firmware. | Implementado |
+| RF-WEB-06 | Mantener la fuente de datos desacoplada (demo simulada y API REST). | Should | Modo demo sin backend; modo API con `?source=http&api=...` y contrato documentado. | Implementado |
 | RF-WEB-07 | Publicarse como sitio estático en Vercel. | Should | Root Directory = `web`, sin build ni dependencias. | Implementado |
 
 ---
@@ -181,7 +190,8 @@ la telemetría real en la nube quedan como trabajo pendiente.
 | RF-M2-21…26 | `actuadores.py` | `TestActuadores` |
 | RF-M2-27…30 | `main.py` | Prueba de integración / ejecución manual |
 | RF-M3-* | — | Pendiente |
-| RF-M4-* | `main.py` (parcial) | Pendiente |
+| RF-M4-01…03 | `main.py` (parcial) | Pendiente |
+| RF-M4-04…10 | `web/js/app.js` (rama `M4-Integracion-Final`) | Revisión de contrato; prueba con API/bridge real pendiente |
 | RF-WEB-01…07 | `web/` (`data.js`, `charts.js`, `app.js`) | Verificación de DOM en navegador + pruebas de `data.js` |
 
 ---
@@ -189,8 +199,8 @@ la telemetría real en la nube quedan como trabajo pendiente.
 ## 6. Fuera de alcance
 
 - Calibración real del MQ-2 (ppm) y del LDR (lux).
-- Conectividad de red, nube o telemetría remota **en el firmware** (el panel web
-  es una capa de presentación separada y no altera la operación offline).
+- Conectividad de red directa en el firmware del Pico W. La integración MQTT se
+  realiza mediante un backend/bridge externo; el firmware sigue operando offline.
 - Contactos del relé bajo carga real (no hay carga conectada).
 - Uso como sistema de seguridad minera certificado.
 
@@ -205,6 +215,11 @@ la telemetría real en la nube quedan como trabajo pendiente.
 - El relé se asume activo en alto según la evidencia de M1 (configurable).
 - Los archivos Python de M1 se mantienen en `M1_Hardware_Sensores/`; para Wokwi
   deben copiarse a la raíz del proyecto de simulación.
+- El modo API espera un servicio en `http://127.0.0.1:8000` (o el indicado con
+  `api=`) con CORS habilitado; la API, SQLite y el bridge MQTT no forman parte de
+  este repositorio.
+- El control remoto solo se habilita desde una estación local; en Vercel el panel
+  queda en modo de solo lectura.
 
 ---
 
@@ -216,3 +231,17 @@ la telemetría real en la nube quedan como trabajo pendiente.
 4. El botón activa la emergencia una sola vez por pulsación.
 5. Los comandos respetan las reglas de rechazo documentadas.
 6. El sistema funciona sin conexión a Internet.
+
+---
+
+## 9. Criterios de aceptación del panel en modo API
+
+1. `?source=http&api=<base>` muestra las lecturas de SQLite en Panel, Histórico y Logs.
+2. El historial no se guarda en `localStorage`; al recargar se vuelve a leer de la API.
+3. Un comando local recibe `202` + `command_id` y termina en `ejecutado` o `rechazado`.
+4. No se reenvía un comando automáticamente después de un timeout.
+5. En Vercel (vista pública) los botones de control están deshabilitados.
+6. Un dato con más de 20 s desde la recepción o 25 s desde la captura se marca como atrasado, y la hora de recepción se distingue con “(recepción)”.
+7. Si la API no responde, se conserva el último dato y se muestra “API sin conexión”.
+
+> La verificación integrada con la API y el bridge MQTT reales queda pendiente.
