@@ -12,6 +12,23 @@ import {
 } from './data.js';
 import { LineChart } from './charts.js';
 
+// M4: control remoto local mediante API y confirmación del dispositivo.
+const parametros = new URLSearchParams(window.location.search);
+const modoApi = parametros.get('source') === 'http';
+const apiBase = (parametros.get('api') || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+let apiDemo = null;
+let vistaPublica = false;
+let eventosApi = [];
+let apiTimer = null;
+let controlDisponible = false;
+let comandoEnCurso = false;
+let sesionActiva = null;
+const COMANDOS_REMOTOS = new Set(['VENTILACION_ON','VENTILACION_OFF','AUTO','RESET_EMERGENCIA']);
+const esLocal = (host) => ['localhost','127.0.0.1','[::1]'].includes(host);
+const controlLocal = (() => {
+  try { return esLocal(window.location.hostname) && esLocal(new URL(apiBase).hostname); }
+  catch { return false; }
+})();
 const STORAGE_KEY = 'mining-safety-iot:historial:v1';
 const MAX_REGISTROS = 1500;
 const PUNTOS_GRAFICA = 240;
@@ -51,7 +68,7 @@ document.addEventListener('DOMContentLoaded', iniciar);
 /* ------------------------------------------------------------------ */
 
 function iniciar() {
-  estadoApp.historial = cargarHistorial();
+  estadoApp.historial = modoApi ? [] : cargarHistorial();
   estadoApp.vivo = estadoApp.historial[estadoApp.historial.length - 1] || null;
 
   configurarTabs();
@@ -63,10 +80,157 @@ function iniciar() {
   activarVista(['panel', 'historico', 'logs'].includes(hash) ? hash : 'panel');
   renderTodo();
 
+  if (modoApi) prepararModoApi();
   iniciarFuente();
 }
 
+function prepararModoApi() {
+  for (const boton of [$('#btn-emergency'), $('#btn-demo'), $('#btn-clear')]) {
+    boton.disabled = true;
+    boton.title = 'Disponible únicamente en la demostración local de datos ficticios.';
+  }
+  $('.brand .muted').textContent = controlLocal ? '· API local' : '· Vista pública (solo lectura)';
+  $('.footer .muted').textContent = 'Datos desde SQLite · prototipo académico; no usar en minas reales';
+  const controles = $('#view-panel .controls');
+  const estado = document.createElement('p');
+  estado.id = 'estado-comando-api';
+  estado.className = 'hint';
+  estado.setAttribute('role','status');
+  estado.setAttribute('aria-live','polite');
+  estado.textContent = controlLocal ? 'Ninguna orden enviada desde esta página.' : 'Los comandos se ejecutan únicamente desde la estación local.';
+  controles.after(estado);
+  $('#risk-hero').removeAttribute('data-level');
+  actualizarControlesApi();
+  actualizarBotonEmergencia();
+}
+
+function actualizarControlesApi() {
+  if (!modoApi) return;
+  const habilitado = controlDisponible && !comandoEnCurso;
+  for (const boton of $$('[data-command]')) {
+    boton.disabled = !habilitado;
+    boton.title = habilitado ? 'Enviar orden al dispositivo; este decide si la ejecuta.' :
+      'Control no disponible o esperando confirmación.';
+  }
+  $('#view-panel .layout-2 .card-sub').textContent = comandoEnCurso ? 'Esperando resultado del dispositivo…' :
+    controlDisponible ? 'Control remoto MQTT disponible' : (!controlLocal || vistaPublica) ? 'Vista pública: solo lectura' : 'Control remoto no disponible (requiere sesión activa y NTP)';
+}
+
+function estadoComando(mensaje, tipo = 'warn') {
+  $('#estado-comando-api').textContent = mensaje;
+  toast(mensaje, tipo);
+}
+
+// Nunca cambia los actuadores en JavaScript ni reenvía un POST automáticamente.
+async function enviarComandoApi(nombre) {
+  const comando = String(nombre).trim().toUpperCase();
+  if (!COMANDOS_REMOTOS.has(comando) || !controlDisponible || comandoEnCurso) return;
+  comandoEnCurso = true;
+  actualizarControlesApi();
+  estadoComando(`${comando}: enviando solicitud…`);
+  let cid = null;
+  try {
+    const res = await fetch(apiBase + '/commands', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({comando}), signal: AbortSignal.timeout(6000), cache: 'no-store'
+    });
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}));
+      estadoComando(`${comando}: HTTP ${res.status}. ${typeof error.detalle === 'string' ? error.detalle : typeof error.detail === 'string' ? error.detail : 'Solicitud no confirmada.'}`, 'error');
+      return;
+    }
+    const solicitud = await res.json();
+    if (res.status !== 202 || typeof solicitud.command_id !== 'string') throw new Error('Respuesta inesperada');
+    cid = solicitud.command_id;
+    estadoComando(`${comando}: PENDIENTE · esperando confirmación de Wokwi.`);
+    const limite = Date.now() + 45000;
+    while (Date.now() < limite) {
+      try {
+        const filas = await leerApi('/commands?limite=100');
+        const fila = filas.find(f => f.command_id === cid);
+        if (fila && ['ejecutado','rechazado'].includes(fila.resultado)) {
+          estadoComando(`${comando}: ${fila.resultado.toUpperCase()} · ${fila.detalle || ''}`, fila.resultado === 'ejecutado' ? 'ok' : 'error');
+          return;
+        }
+      } catch { /* La lectura de estado puede reintentarse; el comando no. */ }
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    estadoComando(`${comando}: SIN CONFIRMACIÓN todavía. Revisa Últimos eventos o SQLite antes de repetir. ID: ${cid}`, 'warn');
+  } catch (error) {
+    estadoComando(`${comando}: envío o respuesta no confirmados. Revisa SQLite antes de repetir.`, 'error');
+  } finally {
+    comandoEnCurso = false;
+    actualizarControlesApi();
+  }
+}
+
+function estadoConexion(texto, conectado) {
+  $('#conn-text').textContent = texto;
+  $('#conn-dot').classList.toggle('is-live', conectado);
+}
+
+async function leerApi(ruta, admitirVacio = false) {
+  const respuesta = await fetch(apiBase + ruta, { cache: 'no-store', signal: AbortSignal.timeout(4500) });
+  if (admitirVacio && respuesta.status === 404) return null;
+  if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+  return respuesta.json();
+}
+
+function adaptarLectura(r) {
+  const timestamp = Date.parse(r.hora_valida === 1 ? r.ts : r.ts_recibido);
+  if (!Number.isFinite(timestamp) || ![0,1,2].includes(r.nivel_riesgo)) throw new Error('Lectura inválida');
+  return { ...r, timestamp, nivel: r.nivel_riesgo,
+    nombre: ['NORMAL','PRECAUCION','CRITICO'][r.nivel_riesgo] };
+}
+
+async function actualizarApi() {
+  try {
+    const [salud, lecturas, eventos, ultima] = await Promise.all([
+      leerApi('/health'), leerApi('/telemetry/history?limite=1000'), leerApi('/events?limite=5'), leerApi('/telemetry/latest', true)
+    ]);
+    const historial = lecturas.map(adaptarLectura);
+    apiDemo = salud.demo === true;
+    vistaPublica = salud.solo_lectura === true || !controlLocal;
+    sesionActiva = salud.diagnostico?.sesion || null;
+    controlDisponible = controlLocal && !apiDemo && salud.mqtt_habilitado === true &&
+      salud.diagnostico?.dispositivo_activo === true && salud.diagnostico?.ntp_valido === true && Boolean(sesionActiva);
+    actualizarControlesApi();
+    $('.brand .muted').textContent = apiDemo ? '· API demo (datos de prueba)' : vistaPublica ? '· Vista pública / SQLite (solo lectura)' : '· API / SQLite';
+    $('.footer .muted').textContent = (apiDemo ? 'Datos ficticios de SQLite temporal' : vistaPublica ? 'Datos de SQLite · Solo lectura' : 'Datos de SQLite') + ' · prototipo académico';
+    estadoApp.historial = historial;
+    estadoApp.vivo = ultima ? adaptarLectura(ultima) : null;
+    eventosApi = eventos;
+    estadoApp.modo = estadoApp.vivo?.modo || '--';
+    estadoApp.emergencia = Boolean(estadoApp.vivo?.emergencia);
+    if (!estadoApp.vivo) {
+      $('#risk-hero').removeAttribute('data-level');
+      $('#risk-name').textContent = '--';
+      $('#risk-desc').textContent = 'Sin lecturas en SQLite.';
+      for (const id of ['temperatura','humedad','gas','luminosidad']) $('#val-'+id).textContent = '--';
+      for (const [id, etiqueta] of [['emergency','Emergencia'],['mode','Modo'],['vent','Ventilación'],['alarm','Alarma']]) {
+        $('#pill-'+id).textContent = etiqueta + ': --';
+        $('#pill-'+id).removeAttribute('data-state');
+      }
+      $('#last-update').textContent = '--:--:--';
+    }
+    renderTodo();
+    const vivo = estadoApp.vivo;
+    const atrasado = vivo && !apiDemo && (Date.now() - Date.parse(vivo.ts_recibido) > 20000 ||
+      (vivo.hora_valida === 1 && Date.now() - vivo.timestamp > 25000));
+    estadoConexion(historial.length ? (apiDemo ? 'API demo' : atrasado ? 'API conectada · dato atrasado' : 'API conectada') : 'API sin lecturas', !atrasado);
+    $('#last-update').title = 'Hora de la lectura mostrada, no un reloj en vivo';
+  } catch (error) {
+    controlDisponible = false;
+    actualizarControlesApi();
+    estadoConexion(estadoApp.vivo ? 'API sin conexión · último dato' : 'API sin conexión', false);
+    if (!estadoApp.vivo) $('#risk-desc').textContent = 'No se pudieron obtener datos de la API.';
+  } finally {
+    apiTimer = setTimeout(actualizarApi, 2000);
+  }
+}
+
 function iniciarFuente() {
+  if (modoApi) { actualizarApi(); return; }
   const params = new URLSearchParams(window.location.search);
   const modo = params.get('source') === 'http' ? 'http' : 'simulado';
   const url = params.get('url') || '';
@@ -203,6 +367,7 @@ function configurarBotonesGlobales() {
 }
 
 function alternarEmergencia() {
+  if (modoApi) return;
   if (estadoApp.emergencia) {
     ejecutarComando('RESET_EMERGENCIA');
     return;
@@ -217,6 +382,7 @@ function alternarEmergencia() {
 }
 
 function ejecutarComando(nombre) {
+  if (modoApi) return enviarComandoApi(nombre);
   const comando = String(nombre).trim().toUpperCase();
   const vivo = estadoApp.vivo;
 
@@ -261,6 +427,7 @@ function ejecutarComando(nombre) {
 }
 
 function regenerarDemo() {
+  if (modoApi) return;
   if (!window.confirm('¿Regenerar el histórico de demostración? Se reemplazará el actual.')) {
     return;
   }
@@ -313,9 +480,8 @@ function renderLive() {
   actualizarKpi('gas', vivo.gas, 'idx');
   actualizarKpi('luminosidad', vivo.luminosidad, 'idx');
 
-  $('#last-update').textContent = FMT_HORA.format(new Date(vivo.timestamp));
-  $('#conn-text').textContent = 'En vivo';
-  $('#conn-dot').classList.add('is-live');
+  $('#last-update').textContent = FMT_HORA.format(new Date(vivo.timestamp)) + (modoApi && vivo.hora_valida !== 1 ? ' (recepción)' : '');
+  if (!modoApi) estadoConexion('En vivo', true);
 
   actualizarBotonEmergencia();
 }
@@ -362,6 +528,12 @@ function estadoSensor(clave, valor) {
 function actualizarBotonEmergencia() {
   const boton = $('#btn-emergency');
   if (!boton) return;
+  if (modoApi) {
+    boton.textContent = 'Emergencia desde Wokwi';
+    boton.title = 'Pulsa el botón rojo del circuito. Para restablecer, usa Reset emergencia.';
+    boton.disabled = true;
+    return;
+  }
 
   if (estadoApp.emergencia) {
     boton.textContent = 'Reset emergencia';
@@ -376,6 +548,22 @@ function renderEventos() {
   const lista = $('#event-list');
   if (!lista) return;
 
+  if (modoApi) {
+    lista.replaceChildren();
+    if (!eventosApi.length) {
+      const li = document.createElement('li'); li.className = 'event-empty'; li.textContent = 'Sin eventos aún.'; lista.append(li);
+    }
+    for (const evento of eventosApi) {
+      const li = document.createElement('li'); li.className = 'event-item';
+      const hora = document.createElement('span'); hora.className = 'event-time mono';
+      const ms = Date.parse(evento.hora_valida === 1 ? evento.ts : evento.ts_recibido);
+      hora.textContent = Number.isFinite(ms) ? FMT_HORA.format(new Date(ms)) + (evento.hora_valida !== 1 ? ' (recepción)' : '') : '--';
+      const tipo = document.createElement('span'); tipo.className = 'badge'; tipo.textContent = evento.tipo;
+      const detalle = document.createElement('span'); detalle.className = 'event-desc'; detalle.textContent = evento.detalle;
+      li.append(hora,tipo,detalle); lista.append(li);
+    }
+    return;
+  }
   const ultimos = estadoApp.historial.slice(-5).reverse();
   if (!ultimos.length) {
     lista.innerHTML = '<li class="event-empty">Sin eventos aún.</li>';
@@ -561,7 +749,7 @@ function renderLogs() {
   } else {
     cuerpo.innerHTML = pagina.map((registro) => `
       <tr>
-        <td class="mono">${FMT_FECHA.format(new Date(registro.timestamp))}</td>
+        <td class="mono">${FMT_FECHA.format(new Date(registro.timestamp))}${modoApi && registro.hora_valida !== 1 ? " (recepción)" : ""}</td>
         <td><span class="badge" data-level="${registro.nivel}">${registro.nombre}</span></td>
         <td class="mono">${formatear(registro.temperatura)}</td>
         <td class="mono">${formatear(registro.humedad)}</td>
@@ -587,7 +775,7 @@ function exportarCsv() {
   }
 
   const encabezado = [
-    'Fecha/hora', 'Riesgo', 'Temperatura (C)', 'Humedad (%)',
+    'Fecha/hora', ...(modoApi ? ['Origen fecha'] : []), 'Riesgo', 'Temperatura (C)', 'Humedad (%)',
     'Gas (indice)', 'Luminosidad (indice)', 'Ventilacion', 'Alarma', 'Emergencia',
   ];
 
@@ -595,6 +783,7 @@ function exportarCsv() {
   filas.forEach((registro) => {
     lineas.push([
       new Date(registro.timestamp).toISOString(),
+      ...(modoApi ? [registro.hora_valida === 1 ? "captura" : "recepcion"] : []),
       registro.nombre,
       csvValor(registro.temperatura),
       csvValor(registro.humedad),
@@ -620,6 +809,7 @@ function exportarCsv() {
 }
 
 function borrarHistorial() {
+  if (modoApi) return;
   if (!window.confirm('¿Borrar todo el historial guardado? Esta acción no se puede deshacer.')) {
     return;
   }
